@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>BESS Payment &amp; LC Tracker</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%231d4ed8'/><path d='M9 22V10h8a4 4 0 0 1 0 8h-8M15 18l5 4' stroke='white' stroke-width='2.6' fill='none' stroke-linecap='round'/></svg>" />
+
+  <!-- Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- UI components: Shoelace -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@shoelace-style/shoelace@2.20.1/cdn/themes/light.css" />
+  <script type="module" src="https://cdn.jsdelivr.net/npm/@shoelace-style/shoelace@2.20.1/cdn/shoelace-autoloader.js"></script>
+
+  <!-- Data grid, charts, Excel reader, database client -->
+  <script src="https://cdn.jsdelivr.net/npm/ag-grid-community@32.3.3/dist/ag-grid-community.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/apexcharts@3.54.1/dist/apexcharts.min.js"></script>
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js"></script>
+
+  <link rel="stylesheet" href="assets/css/app.css" />
+</head>
+<body>
+  <!-- Loading -->
+  <div id="boot" class="boot"><div class="boot-spinner"></div><p>Loading tracker…</p></div>
+
+  <!-- ===================== SIGN IN ===================== -->
+  <section id="auth-view" class="auth" hidden>
+    <div class="auth-panel">
+      <div class="brand brand--lg"><span class="brand-mark">LC</span><span>BESS Payment &amp; LC Tracker</span></div>
+      <h1 id="auth-title">Sign in</h1>
+      <p class="muted" id="auth-sub">Use your work email. Only people your admin has added can see the data.</p>
+      <form id="auth-form" class="stack" autocomplete="on">
+        <sl-input id="auth-email" type="email" label="Work email" placeholder="name@company.com" required autocomplete="username"></sl-input>
+        <sl-input id="auth-password" type="password" label="Password" password-toggle required autocomplete="current-password"></sl-input>
+        <sl-input id="auth-password2" type="password" label="Confirm password" password-toggle autocomplete="new-password" hidden></sl-input>
+        <sl-alert id="auth-error" variant="danger"><sl-icon slot="icon" name="exclamation-octagon"></sl-icon><span></span></sl-alert>
+        <sl-button id="auth-submit" type="submit" variant="primary" size="large">Sign in</sl-button>
+      </form>
+      <p class="auth-switch"><span id="auth-switch-text">First time here?</span> <a href="#" id="auth-switch">Create your account</a></p>
+    </div>
+    <div class="auth-side">
+      <div>
+        <h2>One place for advances, LCs and due dates.</h2>
+        <ul>
+          <li><sl-icon name="cloud-arrow-up"></sl-icon> Upload the daily payment tracker. Rows update in place, nothing duplicates.</li>
+          <li><sl-icon name="box-seam"></sl-icon> Cells and containers, vendor by vendor: requested, issued, pending.</li>
+          <li><sl-icon name="calendar2-week"></sl-icon> Enter a BL or trigger date and see when each LC falls due, and with which bank.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================== NO ACCESS ===================== -->
+  <section id="noaccess-view" class="auth auth--center" hidden>
+    <div class="auth-panel">
+      <div class="brand brand--lg"><span class="brand-mark">LC</span><span>BESS Payment &amp; LC Tracker</span></div>
+      <h1>You're signed in, but not on the list yet</h1>
+      <p class="muted">You're signed in as <strong id="noaccess-email"></strong>. An admin needs to add this email under <em>Settings → Team access</em>. Once they do, refresh this page.</p>
+      <div class="row-gap">
+        <sl-button variant="primary" onclick="location.reload()">Refresh</sl-button>
+        <sl-button id="noaccess-signout">Sign out</sl-button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================== APP ===================== -->
+  <div id="app-view" class="shell" hidden>
+    <aside class="sidebar">
+      <div class="brand"><span class="brand-mark">LC</span><span>BESS Tracker</span></div>
+      <nav class="nav" id="nav">
+        <button data-view="overview" class="active"><sl-icon name="speedometer2"></sl-icon>Overview</button>
+        <button data-view="groups"><sl-icon name="box-seam"></sl-icon>Cells &amp; Containers</button>
+        <button data-view="lc"><sl-icon name="calendar2-week"></sl-icon>LC Tracker</button>
+        <button data-view="requests"><sl-icon name="table"></sl-icon>All Requests</button>
+        <button data-view="uploads"><sl-icon name="cloud-arrow-up"></sl-icon>Upload &amp; History</button>
+        <button data-view="settings"><sl-icon name="gear"></sl-icon>Settings</button>
+      </nav>
+      <div class="sidebar-foot">
+        <div class="me">
+          <div class="avatar" id="me-avatar">?</div>
+          <div class="me-text"><div id="me-email" class="me-email"></div><div id="me-role" class="me-role"></div></div>
+        </div>
+        <sl-button size="small" id="signout" outline class="signout"><sl-icon slot="prefix" name="box-arrow-right"></sl-icon>Sign out</sl-button>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div>
+          <h1 id="page-title">Overview</h1>
+          <p id="page-sub" class="muted"></p>
+        </div>
+        <div class="topbar-actions">
+          <span id="last-upload" class="last-upload"></span>
+          <sl-radio-group id="currency" value="INR" size="small" class="seg">
+            <sl-radio-button value="INR">₹ INR</sl-radio-button>
+            <sl-radio-button value="USD">$ USD</sl-radio-button>
+          </sl-radio-group>
+          <sl-tooltip content="Reload data">
+            <sl-icon-button id="refresh" name="arrow-clockwise" label="Reload"></sl-icon-button>
+          </sl-tooltip>
+        </div>
+      </header>
+
+      <!-- ---------- OVERVIEW ---------- -->
+      <section class="view" id="view-overview">
+        <div class="filters">
+          <sl-select id="ov-entity" size="small" value="ALL" label="Entity" class="w-160"></sl-select>
+          <sl-select id="ov-group" size="small" value="ALL" label="Item group" class="w-180">
+            <sl-option value="ALL">All items</sl-option>
+            <sl-option value="cells">Cells</sl-option>
+            <sl-option value="containers">Containers</sl-option>
+            <sl-option value="other">Everything else</sl-option>
+          </sl-select>
+        </div>
+        <div class="grid-2" id="ov-kpis"></div>
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head"><h3>Cells vs containers</h3><span class="muted small">Amount by status</span></div>
+            <div id="ov-chart-groups" class="chart"></div>
+            <div class="legend" id="ov-legend-groups"></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>LCs falling due</h3><span class="muted small">Next 90 days and overdue</span></div>
+            <div id="ov-lc-due" class="list"></div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h3>Largest pending items</h3><span class="muted small">Advances and LCs not yet issued</span></div>
+          <div id="ov-pending" class="list"></div>
+        </div>
+      </section>
+
+      <!-- ---------- CELLS & CONTAINERS ---------- -->
+      <section class="view" id="view-groups" hidden>
+        <div class="filters">
+          <sl-radio-group id="grp-pick" value="cells" size="medium" class="seg">
+            <sl-radio-button value="cells"><sl-icon slot="prefix" name="battery-half"></sl-icon>Cells</sl-radio-button>
+            <sl-radio-button value="containers"><sl-icon slot="prefix" name="box-seam"></sl-icon>Containers</sl-radio-button>
+          </sl-radio-group>
+          <sl-select id="grp-entity" size="small" value="ALL" label="Entity" class="w-160"></sl-select>
+          <span class="spacer"></span>
+          <sl-button size="small" id="grp-export"><sl-icon slot="prefix" name="file-earmark-spreadsheet"></sl-icon>Export</sl-button>
+        </div>
+        <div class="stat-strip" id="grp-stats"></div>
+        <div class="card card--flush">
+          <div class="card-head pad"><h3 id="grp-table-title">Vendor-wise</h3><span class="muted small">Click a vendor to see every line</span></div>
+          <div id="grp-grid" class="ag-theme-quartz grid-box grid-box--md"></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h3>Issued vs pending by vendor</h3><span class="muted small">Advances + LCs</span></div>
+          <div id="grp-chart" class="chart"></div>
+          <div class="legend" id="grp-legend"></div>
+        </div>
+      </section>
+
+      <!-- ---------- LC TRACKER ---------- -->
+      <section class="view" id="view-lc" hidden>
+        <div class="grid-lc">
+          <div class="card calc">
+            <div class="card-head"><h3><sl-icon name="calculator"></sl-icon> Due-date calculator</h3></div>
+            <div class="calc-form">
+              <sl-input id="calc-bl" type="date" label="BL date" size="small"></sl-input>
+              <sl-input id="calc-trigger" type="date" label="Trigger date" size="small"></sl-input>
+              <sl-input id="calc-usance" type="number" label="Usance (days)" size="small" value="90" min="0"></sl-input>
+              <label class="field"><span class="field-label">Bank</span><input id="calc-bank" class="native-input" list="bank-list" placeholder="e.g. SBI" /></label>
+            </div>
+            <div class="calc-result" id="calc-result"></div>
+            <p class="muted small" style="margin:10px 0 0">If you enter a trigger date, it's used instead of the BL date.</p>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>Dues by month and bank</h3><span class="muted small">LCs not yet settled</span></div>
+            <div id="lc-chart" class="chart"></div>
+            <div class="legend" id="lc-legend"></div>
+          </div>
+        </div>
+        <div class="card card--flush">
+          <div class="card-head pad"><h3>Month × bank</h3><span class="muted small">Unsettled LCs with a due date</span></div>
+          <div class="pivot-wrap" id="lc-pivot"></div>
+        </div>
+        <div class="card card--flush">
+          <div class="filters pad">
+            <sl-radio-group id="lc-filter" value="all" size="small" class="seg">
+              <sl-radio-button value="all">All</sl-radio-button>
+              <sl-radio-button value="awaiting">Awaiting LC</sl-radio-button>
+              <sl-radio-button value="nodates">No dates yet</sl-radio-button>
+              <sl-radio-button value="due30">Due ≤ 30 days</sl-radio-button>
+              <sl-radio-button value="overdue">Overdue</sl-radio-button>
+              <sl-radio-button value="settled">Settled</sl-radio-button>
+            </sl-radio-group>
+            <sl-select id="lc-group" size="small" value="ALL" class="w-160">
+              <sl-option value="ALL">All items</sl-option>
+              <sl-option value="cells">Cells</sl-option>
+              <sl-option value="containers">Containers</sl-option>
+              <sl-option value="other">Everything else</sl-option>
+            </sl-select>
+            <sl-input id="lc-search" size="small" placeholder="Search vendor, PO, LC no, bank" clearable class="w-220"><sl-icon slot="prefix" name="search"></sl-icon></sl-input>
+            <span class="spacer"></span>
+            <sl-button size="small" id="lc-mark-issued" class="edit-only" disabled>Mark selected as issued</sl-button>
+            <sl-button size="small" id="lc-export"><sl-icon slot="prefix" name="file-earmark-spreadsheet"></sl-icon>Export</sl-button>
+            <sl-button size="small" variant="primary" id="lc-add" class="edit-only"><sl-icon slot="prefix" name="plus-lg"></sl-icon>Add LC</sl-button>
+          </div>
+          <div id="lc-grid" class="ag-theme-quartz grid-box grid-box--lg"></div>
+        </div>
+      </section>
+
+      <!-- ---------- ALL REQUESTS ---------- -->
+      <section class="view" id="view-requests" hidden>
+        <div class="card card--flush">
+          <div class="filters pad">
+            <sl-select id="rq-type" size="small" value="ADV_LC" class="w-180">
+              <sl-option value="ADV_LC">Advances + LCs</sl-option>
+              <sl-option value="Advance">Advances only</sl-option>
+              <sl-option value="LC">LCs only</sl-option>
+              <sl-option value="ALL">Every payment type</sl-option>
+            </sl-select>
+            <sl-select id="rq-status" size="small" value="ALL" class="w-160">
+              <sl-option value="ALL">Any status</sl-option>
+              <sl-option value="Issued">Issued</sl-option>
+              <sl-option value="Pending">Pending</sl-option>
+              <sl-option value="OnHold">On Hold</sl-option>
+            </sl-select>
+            <sl-select id="rq-group" size="small" value="ALL" class="w-160">
+              <sl-option value="ALL">All items</sl-option>
+              <sl-option value="cells">Cells</sl-option>
+              <sl-option value="containers">Containers</sl-option>
+              <sl-option value="other">Everything else</sl-option>
+            </sl-select>
+            <sl-input id="rq-search" size="small" placeholder="Search anything" clearable class="w-260"><sl-icon slot="prefix" name="search"></sl-icon></sl-input>
+            <span class="spacer"></span>
+            <span class="muted small" id="rq-count"></span>
+            <sl-button size="small" id="rq-export"><sl-icon slot="prefix" name="file-earmark-spreadsheet"></sl-icon>Export</sl-button>
+          </div>
+          <div id="rq-grid" class="ag-theme-quartz grid-box grid-box--xl"></div>
+        </div>
+      </section>
+
+      <!-- ---------- UPLOAD ---------- -->
+      <section class="view" id="view-uploads" hidden>
+        <div class="card">
+          <div class="card-head"><h3>Upload today's payment tracker</h3><span class="muted small">.xlsx, the same file your team maintains</span></div>
+          <label class="dropzone" id="dropzone">
+            <input type="file" id="file-input" accept=".xlsx,.xlsm,.xls" hidden />
+            <sl-icon name="cloud-arrow-up"></sl-icon>
+            <strong>Drop the Excel file here, or click to choose</strong>
+            <span class="muted small">Reads the <b>BESS</b> and <b>Pending</b> sheets. Other sheets are ignored. Nothing is saved until you confirm.</span>
+          </label>
+          <div id="upload-preview" hidden></div>
+        </div>
+        <div class="card card--flush">
+          <div class="card-head pad"><h3>Upload history</h3></div>
+          <div id="up-grid" class="ag-theme-quartz grid-box grid-box--sm"></div>
+        </div>
+      </section>
+
+      <!-- ---------- SETTINGS ---------- -->
+      <section class="view" id="view-settings" hidden>
+        <sl-alert variant="primary" open id="settings-readonly" hidden>
+          <sl-icon slot="icon" name="info-circle"></sl-icon>Only admins can change settings. You can still see them.
+        </sl-alert>
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head"><h3>Team access</h3><span class="muted small">Who can sign in and what they can do</span></div>
+            <div id="users-list" class="users"></div>
+            <form id="user-add" class="row-gap admin-only">
+              <sl-input id="user-email" type="email" placeholder="colleague@company.com" size="small" class="grow" required></sl-input>
+              <sl-select id="user-role" value="viewer" size="small" class="w-140">
+                <sl-option value="viewer">Viewer</sl-option>
+                <sl-option value="editor">Editor</sl-option>
+                <sl-option value="admin">Admin</sl-option>
+              </sl-select>
+              <sl-button type="submit" size="small" variant="primary">Add</sl-button>
+            </form>
+            <p class="muted small"><b>Viewer</b> sees everything. <b>Editor</b> also uploads files and edits LCs. <b>Admin</b> also manages people and settings. After you add someone, they open the site and click <em>Create your account</em> with that same email.</p>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>Status rules</h3></div>
+            <p class="muted small">A line on the <b>Pending</b> sheet is always Pending. A line marked Paid, or with a UTR or payment date, is always Issued. An LC with an LC number or issue date entered here is Issued. These two settings cover what's left: lines on the BESS sheet with an empty Payment Status.</p>
+            <div class="stack">
+              <sl-select id="rule-adv" label="Advance, empty status, not on Pending sheet" size="small">
+                <sl-option value="Issued">Treat as Issued</sl-option>
+                <sl-option value="Pending">Treat as Pending</sl-option>
+              </sl-select>
+              <sl-select id="rule-lc" label="LC, empty status, no LC details entered" size="small">
+                <sl-option value="Pending">Treat as Pending (awaiting LC)</sl-option>
+                <sl-option value="Issued">Treat as Issued</sl-option>
+              </sl-select>
+              <div class="row-gap">
+                <sl-input id="sheet-main" label="Main sheet name" size="small" class="grow"></sl-input>
+                <sl-input id="sheet-pending" label="Pending sheet name" size="small" class="grow"></sl-input>
+              </div>
+              <sl-textarea id="banks" label="Banks (one per line)" rows="4" size="small" help-text="Shown as suggestions in the LC form"></sl-textarea>
+            </div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h3>How lines are grouped into Cells and Containers</h3><span class="muted small">Matched on Item Description. Case doesn't matter.</span></div>
+          <div class="grid-2 tight">
+            <div class="stack">
+              <h4>Cells</h4>
+              <sl-textarea id="cells-inc" label="Counts as a cell if the description contains any of" rows="5" size="small"></sl-textarea>
+              <sl-textarea id="cells-exc" label="…unless it also contains any of" rows="4" size="small"></sl-textarea>
+            </div>
+            <div class="stack">
+              <h4>Containers</h4>
+              <sl-textarea id="cont-inc" label="Counts as a container if the description contains any of" rows="5" size="small"></sl-textarea>
+              <sl-textarea id="cont-exc" label="…unless it also contains any of" rows="4" size="small"></sl-textarea>
+            </div>
+          </div>
+          <div class="row-gap">
+            <sl-button id="rules-preview" size="small"><sl-icon slot="prefix" name="eye"></sl-icon>Preview grouping</sl-button>
+            <span class="spacer"></span>
+            <sl-button id="settings-save" variant="primary" class="admin-only"><sl-icon slot="prefix" name="check2"></sl-icon>Save settings</sl-button>
+          </div>
+          <div id="rules-preview-box" hidden>
+            <sl-radio-group id="rules-preview-filter" value="cells" size="small" class="seg">
+              <sl-radio-button value="cells">Cells</sl-radio-button>
+              <sl-radio-button value="containers">Containers</sl-radio-button>
+              <sl-radio-button value="other">Not grouped</sl-radio-button>
+            </sl-radio-group>
+            <div id="rules-grid" class="ag-theme-quartz grid-box grid-box--md"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Drawers & dialogs -->
+  <sl-drawer id="drawer" placement="end" class="drawer-wide">
+    <div slot="label" id="drawer-label"></div>
+    <div id="drawer-body"></div>
+    <div slot="footer" id="drawer-footer" class="row-gap"></div>
+  </sl-drawer>
+
+  <datalist id="bank-list"></datalist>
+  <div id="toast-stack"></div>
+
+  <script src="assets/js/config.js"></script>
+  <script type="module" src="assets/js/app.js"></script>
+</body>
+</html>
